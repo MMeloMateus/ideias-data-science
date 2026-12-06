@@ -4,12 +4,12 @@
 
 O `OptimalBinning` encontra os cortes que melhor separam o alvo **na base agregada**. Só que, quando os dados se acumulam ao longo do tempo, a base vira uma pilha de safras com mix e nível de risco diferentes. Um binning ótimo no agregado pode ter bins que **cruzam** em algumas safras: o bin "mais arriscado" vira o "menos arriscado" num período e volta no outro. Aí a ordenação dos bins não é confiável.
 
-**Cruzamento** aqui = em uma safra, dois bins vizinhos invertem a ordem de taxa de evento em relação à tendência agregada (ou ficam a menos de `min_gap` de distância).
+**Cruzamento** aqui: ordenamos os bins pela taxa de evento na base agregada. Em cada safra, cada par de bins vizinhos nessa ordem que se inverte (ou fica a menos de `min_gap`) conta como um cruzamento. A regra vale para relação monotônica e também para formatos em U. Células safra × bin com menos de 30 observações não entram na conta.
 
-## Duas abordagens testadas
+## Abordagens testadas
 
 **Ideia 3: `SBOptimalBinning` (estocástico, já existe no OptBinning).**
-Fica em `optbinning.binning.uncertainty`. É uma otimização estocástica por cenários: cada safra vira um cenário, e ele busca **um** conjunto de cortes que maximiza o IV esperado entre todos. Com `monotonic_trend`, a ordenação é imposta em cada cenário.
+Fica em `optbinning.binning.uncertainty`. É uma otimização estocástica por cenários: cada safra vira um cenário, e ele busca **um** conjunto de cortes que maximiza o IV esperado entre todos. Com `monotonic_trend`, a tendência monotônica é imposta.
 
 ```python
 from optbinning.binning.uncertainty import SBOptimalBinning
@@ -24,7 +24,7 @@ Não confundir com o `OptimalBinningSketch`, que é para *streaming*/base grande
 - Gera pré-bins por quantil e testa **todas** as combinações de agrupamento, até `max_bins`.
 - Usa contagens acumuladas por safra × pré-bin, então cada candidato custa uma subtração.
 - Critério lexicográfico: primeiro menos cruzamentos, depois maior IV.
-- Restrições por safra: `min_bin_pct`, `min_bads`, `min_gap`.
+- Restrições: `min_bin_pct` e `min_bads` (eventos e não-eventos) na base agregada, mais `min_gap` entre bins vizinhos em cada safra.
 
 **Ideia 4b: busca local a partir de um rascunho (`local_search_binning`).**
 É a versão mais próxima do processo manual. Parte de cortes iniciais, mesmo "furados": pode ser a saída do OptBinning ou quintis. A cada passo, testa todos os movimentos e aplica o melhor:
@@ -32,78 +32,96 @@ Não confundir com o `OptimalBinningSketch`, que é para *streaming*/base grande
 - **remover** um corte, juntando dois bins;
 - **dividir** um bin, inserindo um novo pré-bin nos quartis dos dados daquele bin.
 
-Para quando nenhum movimento melhora o critério (células inválidas, cruzamentos, -IV). Por ser busca local, pode parar num ótimo local, então vale rodar com mais de um rascunho.
+Para quando nenhum movimento melhora o critério (bins pequenos demais, cruzamentos, -IV). Por ser busca local, pode parar num ótimo local, então vale rodar com mais de um rascunho.
 
-## Teste com dado real: acidentes aeronáuticos (CENIPA)
+## Experimento: 3 bases públicas com safras, 15 variáveis, 9 métodos
 
-- **Fonte:** [dados.gov.br, CENIPA – Ocorrências Aeronáuticas na Aviação Civil Brasileira](https://dados.gov.br/dados/conjuntos-dados/ocorrencias-aeronauticas-da-aviacao-civil-brasileira). O script baixa os CSVs sozinho.
-- **Alvo:** aeronave com dano SUBSTANCIAL ou DESTRUÍDA, contra NENHUM ou LEVE. São 14.461 aeronaves.
-- **Safras:** biênios do ano da ocorrência. 2007–2022 é treino (8 safras); 2023–2026 é fora do tempo (OOT, 2 safras).
-- **Drift de brinde:** a partir de 2023 o volume de incidentes notificados explode, e a taxa do alvo cai de 31,5% para 8,7%. É um bom teste de mudança de mix ao longo do tempo.
+| Base | Alvo | Safras (treino → OOT) | Linhas | Variáveis |
+|---|---|---|---|---|
+| [CENIPA – ocorrências aeronáuticas](https://dados.gov.br/dados/conjuntos-dados/ocorrencias-aeronauticas-da-aviacao-civil-brasileira) | dano substancial/destruída | biênios 2007–2022 (8) → 2023–2026 (2) | 14.461 | peso máx. decolagem, idade da aeronave, assentos, hora, latitude |
+| [Beijing PM2.5 (UCI)](https://archive.ics.uci.edu/dataset/381/beijing+pm2+5+data) | PM2.5 > 75 µg/m³ na hora | trimestres 2010–2013 (16) → 2014 (4) | 41.757 | ponto de orvalho, temperatura, pressão, vento acumulado, hora |
+| [Bike Sharing (UCI)](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset) | demanda na hora acima da mediana | meses 2011-01–2012-06 (18) → 2012-07–12 (6) | 17.379 | temperatura, sensação térmica, umidade, vento, hora |
 
-| Variável | Método | Bins | IV treino | Cruzamentos treino | IV OOT | Cruzamentos OOT |
+Há drift de propósito:
+- **CENIPA:** a partir de 2023 as notificações de incidentes explodem, e a taxa do alvo cai de 31,5% para 8,7%.
+- **Bike Sharing:** a demanda cresce em 2012, e a taxa do alvo sobe de 50% para 65%.
+- **Beijing e Bike:** as variáveis climáticas são sazonais e mudam de distribuição a cada safra.
+
+Configuração igual para todos os métodos: até 6 bins e no mínimo 5% da base por bin. Os scripts baixam todos os dados sozinhos.
+
+### Placar
+
+| Método | Rodou em | Zero cruz. treino | Zero cruz. OOT | Taxa de cruz. OOT | IV OOT vs melhor | Vitórias |
 |---|---|---|---|---|---|---|
-| peso máx. decolagem | OptBinning padrão | 6 | 1.633 | 9 / 40 | 4.621 | 3 / 10 |
-| | OptBinning monotônico | 6 | 1.626 | 4 / 40 | 4.763 | 1 / 10 |
-| | **SBOptimalBinning (3)** | 3 | **1.359** | 0 / 16 | 3.459 | 0 / 4 |
-| | Força bruta (4) | 3 | 1.280 | 0 / 16 | 3.062 | 0 / 4 |
-| | Busca local, rascunho OptBinning (4b) | 3 | 1.257 | 0 / 16 | 2.979 | 0 / 4 |
-| | Busca local, rascunho quintis (4b) | 3 | 1.258 | 0 / 16 | 3.085 | 0 / 4 |
-| idade da aeronave | OptBinning padrão/monotônico | 6 | 0.148 | 11 / 40 | 0.612 | 2 / 10 |
-| | SBOptimalBinning (3) | 3 | 0.127 | 0 / 16 | 0.488 | 0 / 4 |
-| | Força bruta (4) | 4 | 0.133 | 0 / 24 | 0.596 | 1 / 6 |
-| | Força bruta, gap 2pp (4) | 3 | 0.128 | 0 / 16 | 0.581 | 0 / 4 |
-| | Busca local, rascunho OptBinning (4b) | 3 | 0.129 | 0 / 16 | 0.476 | 1 / 4 |
-| | **Busca local, rascunho quintis (4b)** | 3 | **0.130** | 0 / 16 | **0.602** | 0 / 4 |
-| assentos | OptBinning padrão/monotônico | 6 | 1.661 | 2 / 40 | 4.535 | 1 / 10 |
-| | **SBOptimalBinning (3)** | 4 | **1.454** | 0 / 24 | 3.526 | 0 / 6 |
-| | Força bruta (4) | 4 | 1.357 | 0 / 24 | 3.472 | 0 / 6 |
-| | Busca local, rascunho OptBinning (4b) | 4 | 1.447 | 0 / 24 | 3.525 | 0 / 6 |
-| | **Busca local, rascunho quintis (4b)** | 4 | **1.454** | 0 / 24 | 3.526 | 0 / 6 |
+| OptBinning padrão | 15/15 | 7% | 13% | 22,8% | 95% | 3 |
+| OptBinning monotônico | 15/15 | 7% | 13% | 22,2% | 89% | 0 |
+| SBOptimalBinning (3) | **11/15** | 100% | 91% | 2,8% | 58% | 1 |
+| SBOptimalBinning gap 2pp (3) | **11/15** | 100% | 100% | 0,0% | 51% | 0 |
+| Força bruta (4) | 15/15 | 93% | 60% | 12,9% | 79% | 2 |
+| Força bruta gap 2pp (4) | 15/15 | 93% | 67% | 9,9% | 78% | 3 |
+| **Busca local, rascunho quintis (4b)** | 15/15 | 73% | 67% | **6,0%** | 78% | 3 |
+| Busca local, rascunho OptBinning (4b) | 15/15 | 87% | 60% | 11,5% | 80% | 3 |
+| Busca local, rascunho SB (3+4b) | 11/15 | 100% | 91% | 2,5% | 64% | 0 |
 
-"Cruzamentos" mostra quantos pares de bins vizinhos inverteram, sobre o total de pares (safras × pares de bins). A tabela completa, com os cortes, está em [`resultados_cenipa.csv`](resultados_cenipa.csv).
+Como ler o placar:
+- **Taxa de cruz. OOT:** cruzamentos sobre pares avaliados, na média das variáveis.
+- **IV OOT vs melhor:** o IV fora do tempo dividido pelo maior IV que qualquer método conseguiu naquela variável.
+- **Vitória:** em cada variável, ganha a menor taxa de cruzamento no OOT; no empate, o maior IV OOT.
+
+O SBOptimalBinning quebra com erro interno em 4 variáveis sazonais, com relação em U: temperatura e ponto de orvalho em Beijing, temperatura e sensação térmica em Bike.
+
+**Comparação justa, só nas 11 variáveis em que o SB roda:**
+
+| Método | Zero cruz. OOT | Taxa de cruz. OOT | IV OOT vs melhor |
+|---|---|---|---|
+| OptBinning padrão | 9% | 20,2% | 99% |
+| SBOptimalBinning (3) | 91% | 2,8% | 58% |
+| SBOptimalBinning gap 2pp (3) | 100% | 0,0% | 51% |
+| Força bruta (4) | 82% | 2,8% | **81%** |
+| Busca local, rascunho quintis (4b) | 82% | **1,7%** | 70% |
+| Busca local, rascunho OptBinning (4b) | 82% | 3,4% | 81% |
+
+Detalhes por variável, com os cortes, estão em [`resultados.csv`](resultados.csv); o placar está em [`placar.csv`](placar.csv).
 
 ## Vencedor
 
-**🏆 `SBOptimalBinning` (ideia 3).**
+**🏆 Busca local a partir de quintis (ideia 4b).** Força bruta (4) e SBOptimalBinning (3) vêm logo atrás, cada um com seu nicho.
 
-| Critério | SBOptimalBinning (3) | Busca local, rascunho quintis (4b) | Força bruta (4) | OptBinning padrão |
-|---|---|---|---|---|
-| Zero cruzamento no treino (3 variáveis) | ✅ 3/3 | ✅ 3/3 | ✅ 3/3 | ❌ 0/3 |
-| Zero cruzamento no OOT (3 variáveis) | ✅ 3/3 | ✅ 3/3 | ⚠️ 2/3 | ❌ 0/3 |
-| Maior IV treino entre os estáveis | 2 de 3 (peso, assentos*) | 2 de 3 (idade, assentos*) | 0 de 3 | (não é estável) |
-| Código próprio necessário | nenhum | ~50 linhas | ~25 linhas | nenhum |
+- **Por que a busca local:**
+  - roda em todas as 15 variáveis, inclusive as sazonais e em U;
+  - tem a menor taxa de cruzamento fora do tempo entre os métodos que rodam em tudo: 6,0%, contra 22,8% do OptBinning;
+  - nas variáveis em que dá para comparar com o SB, cruza menos que ele (1,7% contra 2,8%) e com mais IV (70% contra 58% do melhor).
+- **Força bruta (4):** a mesma estabilidade do SB (2,8%) com o maior IV entre os métodos estáveis (81%). É a melhor escolha quando o IV pesa mais.
+- **SBOptimalBinning (3):** é o mais conservador. Com gap de 2pp, zerou os cruzamentos fora do tempo em tudo o que rodou, mas entrega cerca de metade do IV e falha em 27% das variáveis.
+- **OptBinning padrão:** maximiza o IV, mas cruza em quase todas as variáveis. Não serve quando a ordenação precisa se manter.
 
-\* empate em assentos (IV 1.454).
+As diferenças entre as variantes 4 e 4b são pequenas. A lição maior: **um critério explícito de "zero cruzamento por safra" entrega quase a estabilidade do SB, perdendo bem menos IV, e não depende da variável ser monotônica.**
 
-- **Por que o SBOptimalBinning venceu:** zerou os cruzamentos em tudo, liderou no IV e já vem pronto na biblioteca, sem código para manter. Na variável de peso, onde os dois discordam, ficou bem à frente (IV 1.359 contra 1.258).
-- **Vice: busca local (4b), partindo de quintis.** Empatou nos cruzamentos e foi a melhor na idade. É a opção quando você precisa de uma regra que o OptBinning não oferece, ou quer refinar um binning feito na mão.
-- **Força bruta (4):** fica como ferramenta de auditoria, para contar cruzamentos de qualquer binning, e não como método principal.
-
-**Recomendação prática:** rodar o SBOptimalBinning e conferir os cortes com `violations()` em safras OOT. Se sobrar cruzamento ou faltar uma regra específica, refinar com a busca local usando os cortes dele como rascunho.
+**Recomendação prática:**
+1. Rodar a busca local partindo de quintis e a partir do OptBinning, e ficar com o melhor dos dois.
+2. Usar a força bruta quando o IV pesa mais.
+3. Usar o SB com gap quando a prioridade absoluta for zero cruzamento e a variável for monotônica.
+4. Em qualquer caso, conferir os cortes com `crossings()` em safras fora do tempo.
 
 ## Conclusões
 
-1. **O OptBinning comum cruza mesmo com `monotonic_trend`,** porque ele só olha o agregado. Na idade da aeronave foram 11 de 40 pares invertidos.
-2. **O `SBOptimalBinning` zerou os cruzamentos em todas as variáveis, no treino e no OOT,** e ainda teve o maior IV entre os métodos estáveis. Deve ser o padrão.
-3. **O preço da estabilidade é menos bins e menos IV no treino,** cerca de 10–20% a menos. Quando a ordenação precisa se manter no tempo, costuma valer a pena.
-4. **A busca local (4b) empatou com o SBOptimalBinning em assentos e foi a melhor em idade:** sem cruzamentos no treino nem no OOT, com o maior IV OOT. No peso, ficou atrás. O resultado depende do rascunho: partindo do OptBinning, ela consertou os cruzamentos do treino, mas na idade ainda cruzou uma vez no OOT. Rodar com vários rascunhos e ficar com o melhor é barato.
-5. **A força bruta perde um pouco de IV,** porque os pré-bins por quantil são grosseiros. Vale como:
-   - **auditoria:** contar cruzamentos de *qualquer* binning, inclusive um feito na mão;
-   - **regras próprias:** gap mínimo, peso maior para safras recentes, penalidade de PSI;
-   - **seleção extra:** o `min_gap` de 2pp eliminou o único cruzamento OOT que sobrava na idade.
-6. **Sempre valide em safras OOT.** Escolher cortes estáveis no treino por sorte é fácil.
+1. **O OptBinning comum cruza muito** (só 13% das variáveis sem cruzamento fora do tempo), mesmo com `monotonic_trend`, porque olha só o agregado.
+2. **Estabilidade custa IV:** os métodos estáveis ficam entre 51% e 81% do melhor IV. A curva de troca é clara: SB com gap, SB, busca local, força bruta, OptBinning.
+3. **O SB não serve para relação não monotônica:** quebrou em 4 de 15 variáveis.
+4. **O rascunho importa na busca local.** Partir de quintis deu mais estabilidade; partir do OptBinning deu mais IV. Rodar os dois é barato (menos de 1 s por variável).
+5. **Um resultado anterior, só com o CENIPA, apontava o SB como vencedor.** Com mais bases e uma métrica de cruzamento que vale também fora do caso monotônico, o quadro mudou. Um teste em uma base só não basta.
+6. **Sempre valide em safras OOT.**
 
 ## Rodar
 
 ```bash
-uv run --with numpy --with pandas --with optbinning python cenipa_experiment.py
-uv run --with numpy --with pandas --with optbinning python stable_binning.py   # teste sintético
+uv run --with numpy --with pandas --with optbinning python experimentos.py   # ~2 min, baixa os dados
+uv run --with numpy --with pandas --with optbinning python stable_binning.py # teste sintético
 ```
 
 ## Limitações / próximos passos
 
-- Missing e valores especiais não são tratados: o script remove essas linhas antes.
+- Missing e valores especiais não são tratados: as linhas são removidas antes.
 - A força bruta é exponencial em `max_bins`. Para grades finas, trocar por programação dinâmica.
-- Contar cruzamento com tolerância estatística (IC da taxa por bin), não só pela diferença bruta.
-- Repetir com outras bases públicas com safras.
+- Contar cruzamento com tolerância estatística (intervalo de confiança da taxa por bin), e não só pela diferença bruta.
+- Investigar o erro do `SBOptimalBinning` nas variáveis sazonais; talvez dê para contornar com `monotonic_trend="peak"/"valley"`.

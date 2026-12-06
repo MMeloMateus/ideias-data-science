@@ -4,4 +4,4 @@ Um lugar para organizar ideias de projetos, experimentos e provas de conceito, s
 
 | Ideia | Status | Resumo |
 |---|---|---|
-| [Binning estável ao longo de safras](binning-estavel-safras/) | testada | Bins que não se cruzam ao longo do tempo, testados com dados de acidentes aéreos do CENIPA. |
+| [Binning estável ao longo de safras](binning-estavel-safras/) | testada | Bins que não se cruzam ao longo do tempo: 9 métodos, 3 bases públicas com safras. |

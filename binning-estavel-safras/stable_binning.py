@@ -1,8 +1,9 @@
 """Binning estável por safra: busca exaustiva sobre combinações de cortes de pré-bins.
 
 Critério (lexicográfico): 1) menos cruzamentos entre safras, 2) maior IV agregado.
-Cruzamento = em alguma safra, dois bins adjacentes invertem (ou ficam a menos de `min_gap`)
-a ordem de bad rate em relação à tendência agregada.
+Cruzamento = em alguma safra, dois bins vizinhos na ordem de risco agregada invertem a ordem
+(ou ficam a menos de `min_gap`). Vale para relação monotônica ou não (ex.: em U).
+Células safra x bin com menos de `min_n` observações não entram na contagem.
 """
 from itertools import combinations
 
@@ -27,16 +28,29 @@ def iv(n, bad):
     return float(((pg - pb) * np.log(pg / pb)).sum())
 
 
-def violations(n, bad, min_gap=0.0):
-    """Nº de pares adjacentes (safra, bin) que quebram a monotonicidade agregada."""
-    pooled = bad.sum(0) / n.sum(0)
-    sign = np.sign(pooled[-1] - pooled[0]) or 1.0
-    d = np.diff(bad / n, axis=1) * sign
-    return int((d <= min_gap).sum())
+def crossings(n, bad, min_gap=0.0, min_n=30):
+    """(cruzamentos, pares avaliados): pares de bins vizinhos na ordem de risco agregada,
+    por safra, que invertem a ordem. Ignora células com menos de min_n observações."""
+    order = np.argsort(bad.sum(0) / np.maximum(n.sum(0), 1), kind="stable")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(n >= min_n, bad / n, np.nan)[:, order]
+    d = np.diff(r, axis=1)
+    valid = ~np.isnan(d)
+    return int((d[valid] <= min_gap).sum()), int(valid.sum())
+
+
+def violations(n, bad, min_gap=0.0, min_n=30):
+    return crossings(n, bad, min_gap, min_n)[0]
+
+
+def too_small(n, bad, min_bin_pct, min_bads):
+    """Nº de bins abaixo do tamanho mínimo ou com poucos eventos/não-eventos, na base agregada."""
+    N, B = n.sum(0), bad.sum(0)
+    return int((N / N.sum() < min_bin_pct).sum() + (B < min_bads).sum() + (N - B < min_bads).sum())
 
 
 def stable_binning(x, y, safra, n_prebins=20, max_bins=6, min_bin_pct=0.05,
-                   min_bads=5, min_gap=0.0):
+                   min_bads=20, min_gap=0.0):
     # shortcut: sem tratamento de missing/special codes; remova antes e trate como bin à parte.
     cand = np.unique(np.quantile(x, np.linspace(0, 1, n_prebins + 1)[1:-1]))
     _, n0, b0 = count_table(x, y, safra, cand)
@@ -49,22 +63,22 @@ def stable_binning(x, y, safra, n_prebins=20, max_bins=6, min_bin_pct=0.05,
         for c in combinations(range(1, P), k):
             e = np.array((0, *c, P))
             n, bad = cn[:, e[1:]] - cn[:, e[:-1]], cb[:, e[1:]] - cb[:, e[:-1]]
-            if (n / n.sum(1, keepdims=True) < min_bin_pct).any() or (bad < min_bads).any():
+            if too_small(n, bad, min_bin_pct, min_bads):
                 continue
             key = (violations(n, bad, min_gap), -iv(n.sum(0), bad.sum(0)))
             if best is None or key < best[0]:
                 best = (key, cand[np.array(c) - 1])
     if best is None:
-        raise ValueError("nenhuma combinação respeita min_bin_pct/min_bads em todas as safras")
+        raise ValueError("nenhuma combinação respeita min_bin_pct/min_bads")
     (viol, neg_iv), cuts = best
     return cuts, viol, -neg_iv
 
 
 def local_search_binning(x, y, safra, init_cuts, step=None, max_bins=6, min_bin_pct=0.05,
-                         min_bads=5, min_gap=0.0, max_iter=500):
+                         min_bads=20, min_gap=0.0, max_iter=500):
     """Parte de um rascunho de cortes (pode estar "furado") e melhora com movimentos locais:
     mover um corte ±step, remover um corte, ou dividir um bin com um novo corte (quartis do bin).
-    Critério lexicográfico: (células que violam min_bin_pct/min_bads, cruzamentos, -IV agregado).
+    Critério lexicográfico: (bins abaixo de min_bin_pct/min_bads, cruzamentos, -IV agregado).
     """
     if step is None:
         step = (np.quantile(x, 0.95) - np.quantile(x, 0.05)) / 50
@@ -72,10 +86,7 @@ def local_search_binning(x, y, safra, init_cuts, step=None, max_bins=6, min_bin_
 
     def score(cuts):
         _, n, bad = count_table(x, y, safra, cuts)
-        if (n == 0).any():
-            return (np.inf,)
-        bad_cells = int((n / n.sum(1, keepdims=True) < min_bin_pct).sum() + (bad < min_bads).sum())
-        return (bad_cells, violations(n, bad, min_gap), -iv(n.sum(0), bad.sum(0)))
+        return (too_small(n, bad, min_bin_pct, min_bads), violations(n, bad, min_gap), -iv(n.sum(0), bad.sum(0)))
 
     def neighbors(c):
         for i in range(len(c)):
@@ -101,7 +112,7 @@ def local_search_binning(x, y, safra, init_cuts, step=None, max_bins=6, min_bin_
             break
         cur_s, cur = best
     if cur_s[0]:
-        raise ValueError("busca local não achou binning que respeite min_bin_pct/min_bads em todas as safras")
+        raise ValueError("busca local não achou binning que respeite min_bin_pct/min_bads")
     return cur, cur_s[1], -cur_s[2]
 
 

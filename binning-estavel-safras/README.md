@@ -6,9 +6,22 @@ O `OptimalBinning` encontra os cortes que melhor separam o alvo **na base agrega
 
 **Cruzamento** aqui: ordenamos os bins pela taxa de evento na base agregada. Em cada safra, cada par de bins vizinhos nessa ordem que se inverte (ou fica a menos de `min_gap`) conta como um cruzamento. A regra vale para relação monotônica e também para formatos em U. Células safra × bin com menos de 30 observações não entram na conta.
 
+## Onde está cada coisa
+
+| Arquivo | O que tem |
+|---|---|
+| [`ALGORITMOS.md`](ALGORITMOS.md) | Explicação detalhada dos algoritmos 4 e 4b: pseudocódigo, custo, garantias, limites e possíveis evoluções |
+| [`scripts/metricas.py`](scripts/metricas.py) | Métricas comuns: contagem por safra × bin, IV, cruzamentos, tamanho mínimo |
+| [`scripts/metodo_3_sboptimalbinning.py`](scripts/metodo_3_sboptimalbinning.py) | **Método 3:** chamada ao `SBOptimalBinning` do OptBinning |
+| [`scripts/metodo_4_forca_bruta.py`](scripts/metodo_4_forca_bruta.py) | **Método 4:** força bruta sobre a grade de pré-bins |
+| [`scripts/metodo_4b_busca_local.py`](scripts/metodo_4b_busca_local.py) | **Método 4b:** busca local (mover corte, juntar bins, dividir bin) |
+| [`scripts/experimentos.py`](scripts/experimentos.py) | Experimento completo: baixa as 3 bases, roda os 9 métodos e gera o placar |
+| [`scripts/teste_sintetico.py`](scripts/teste_sintetico.py) | Teste rápido com dados sintéticos |
+| [`resultados/`](resultados/) | Saídas do experimento: `resultados.csv` (por variável e método) e `placar.csv` |
+
 ## Abordagens testadas
 
-**Ideia 3: `SBOptimalBinning` (estocástico, já existe no OptBinning).**
+**Ideia 3: `SBOptimalBinning` (estocástico, já existe no OptBinning; [`scripts/metodo_3_sboptimalbinning.py`](scripts/metodo_3_sboptimalbinning.py)).**
 Fica em `optbinning.binning.uncertainty`. É uma otimização estocástica por cenários: cada safra vira um cenário, e ele busca **um** conjunto de cortes que maximiza o IV esperado entre todos. Com `monotonic_trend`, a tendência monotônica é imposta.
 
 ```python
@@ -20,13 +33,13 @@ sb.splits
 
 Não confundir com o `OptimalBinningSketch`, que é para *streaming*/base grande e não trata estabilidade.
 
-**Ideia 4: força bruta ([`stable_binning.py`](stable_binning.py)).**
+**Ideia 4: força bruta ([`scripts/metodo_4_forca_bruta.py`](scripts/metodo_4_forca_bruta.py)).**
 - Gera pré-bins por quantil e testa **todas** as combinações de agrupamento, até `max_bins`.
 - Usa contagens acumuladas por safra × pré-bin, então cada candidato custa uma subtração.
 - Critério lexicográfico: primeiro menos cruzamentos, depois maior IV.
 - Restrições: `min_bin_pct` e `min_bads` (eventos e não-eventos) na base agregada, mais `min_gap` entre bins vizinhos em cada safra.
 
-**Ideia 4b: busca local a partir de um rascunho (`local_search_binning`).**
+**Ideia 4b: busca local a partir de um rascunho ([`scripts/metodo_4b_busca_local.py`](scripts/metodo_4b_busca_local.py)).**
 É a versão mais próxima do processo manual. Parte de cortes iniciais, mesmo "furados": pode ser a saída do OptBinning ou quintis. A cada passo, testa todos os movimentos e aplica o melhor:
 - **mover** um corte `±step` (padrão: 1/50 da faixa entre os percentis 5 e 95; dá para passar 100 de salário, por exemplo);
 - **remover** um corte, juntando dois bins;
@@ -81,7 +94,7 @@ O SBOptimalBinning quebra com erro interno em 4 variáveis sazonais, com relaç�
 | Busca local, rascunho quintis (4b) | 82% | **1,7%** | 70% |
 | Busca local, rascunho OptBinning (4b) | 82% | 3,4% | 81% |
 
-Detalhes por variável, com os cortes, estão em [`resultados.csv`](resultados.csv); o placar está em [`placar.csv`](placar.csv).
+Detalhes por variável, com os cortes, estão em [`resultados/resultados.csv`](resultados/resultados.csv); o placar está em [`resultados/placar.csv`](resultados/placar.csv).
 
 ## Vencedor
 
@@ -101,7 +114,7 @@ As diferenças entre as variantes 4 e 4b são pequenas. A lição maior: **um cr
 1. Rodar a busca local partindo de quintis e a partir do OptBinning, e ficar com o melhor dos dois.
 2. Usar a força bruta quando o IV pesa mais.
 3. Usar o SB com gap quando a prioridade absoluta for zero cruzamento e a variável for monotônica.
-4. Em qualquer caso, conferir os cortes com `crossings()` em safras fora do tempo.
+4. Em qualquer caso, conferir os cortes com `crossings()` (em `scripts/metricas.py`) em safras fora do tempo.
 
 ## Conclusões
 
@@ -115,8 +128,9 @@ As diferenças entre as variantes 4 e 4b são pequenas. A lição maior: **um cr
 ## Rodar
 
 ```bash
-uv run --with numpy --with pandas --with optbinning python experimentos.py   # ~2 min, baixa os dados
-uv run --with numpy --with pandas --with optbinning python stable_binning.py # teste sintético
+cd scripts
+uv run --with numpy --with pandas --with optbinning python experimentos.py    # ~2 min; baixa os dados em ../dados
+uv run --with numpy --with pandas --with optbinning python teste_sintetico.py # teste rápido
 ```
 
 ## Limitações / próximos passos

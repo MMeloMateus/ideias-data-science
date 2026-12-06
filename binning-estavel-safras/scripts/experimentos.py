@@ -8,8 +8,16 @@ import io, os, time, urllib.request, warnings, zipfile
 warnings.filterwarnings("ignore")
 import numpy as np, pandas as pd
 from optbinning import OptimalBinning
-from optbinning.binning.uncertainty import SBOptimalBinning
-from stable_binning import count_table, iv, crossings, stable_binning, local_search_binning
+from pathlib import Path
+
+from metricas import count_table, crossings, iv
+from metodo_3_sboptimalbinning import sb_optbinning
+from metodo_4_forca_bruta import forca_bruta
+from metodo_4b_busca_local import busca_local
+
+RAIZ = Path(__file__).resolve().parent.parent
+DADOS, SAIDA = RAIZ / "dados", RAIZ / "resultados"
+
 
 
 def fetch(url, path):
@@ -19,7 +27,7 @@ def fetch(url, path):
     return path
 
 
-def uci(zip_url, member, folder="data_uci"):
+def uci(zip_url, member, folder=DADOS / "uci"):
     path = os.path.join(folder, member)
     if not os.path.exists(path):
         with zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(zip_url).read())) as z:
@@ -29,8 +37,8 @@ def uci(zip_url, member, folder="data_uci"):
 
 def load_cenipa():
     base = "https://dedalo.sti.fab.mil.br/dadosabertos/"  # dados.gov.br, "CENIPA - Ocorrências Aeronáuticas"
-    a = pd.read_csv(fetch(base + "aeronave.csv", "data_cenipa/aeronave.csv"), sep=";", encoding="latin1")
-    o = pd.read_csv(fetch(base + "ocorrencia.csv", "data_cenipa/ocorrencia.csv"), sep=";", encoding="latin1")
+    a = pd.read_csv(fetch(base + "aeronave.csv", DADOS / "cenipa" / "aeronave.csv"), sep=";", encoding="latin1")
+    o = pd.read_csv(fetch(base + "ocorrencia.csv", DADOS / "cenipa" / "ocorrencia.csv"), sep=";", encoding="latin1")
     df = a.merge(o, left_on="codigo_ocorrencia2", right_on="codigo_ocorrencia")
     df = df[df.aeronave_nivel_dano != "***"]
     ano = pd.to_datetime(df.ocorrencia_dia, dayfirst=True).dt.year
@@ -73,20 +81,18 @@ def load_bike():
 
 
 def methods(x, y, s, trend):
-    safras = np.unique(s)
-    X, Y = [x[s == t] for t in safras], [y[s == t] for t in safras]
     ob = lambda: OptimalBinning(max_n_bins=6, min_bin_size=0.05).fit(x, y).splits
-    sb = lambda **kw: SBOptimalBinning(max_n_bins=6, min_bin_size=0.05, monotonic_trend=trend, **kw).fit(X, Y).splits
+    sb = lambda **kw: sb_optbinning(x, y, s, trend, **kw)
     m = {
         "OptBinning padrão": ob,
         "OptBinning monotônico": lambda: OptimalBinning(max_n_bins=6, min_bin_size=0.05, monotonic_trend=trend).fit(x, y).splits,
         "SBOptimalBinning (3)": sb,
-        "SBOptimalBinning gap 2pp (3)": lambda: sb(min_event_rate_diff=0.02),
-        "Força bruta (4)": lambda: stable_binning(x, y, s)[0],
-        "Força bruta gap 2pp (4)": lambda: stable_binning(x, y, s, min_gap=0.02)[0],
-        "Busca local, rascunho quintis (4b)": lambda: local_search_binning(x, y, s, np.quantile(x, [.2, .4, .6, .8]))[0],
-        "Busca local, rascunho OptBinning (4b)": lambda: local_search_binning(x, y, s, ob())[0],
-        "Busca local, rascunho SB (3+4b)": lambda: local_search_binning(x, y, s, sb())[0],
+        "SBOptimalBinning gap 2pp (3)": lambda: sb(min_gap=0.02),
+        "Força bruta (4)": lambda: forca_bruta(x, y, s)[0],
+        "Força bruta gap 2pp (4)": lambda: forca_bruta(x, y, s, min_gap=0.02)[0],
+        "Busca local, rascunho quintis (4b)": lambda: busca_local(x, y, s, np.quantile(x, [.2, .4, .6, .8]))[0],
+        "Busca local, rascunho OptBinning (4b)": lambda: busca_local(x, y, s, ob())[0],
+        "Busca local, rascunho SB (3+4b)": lambda: busca_local(x, y, s, sb())[0],
     }
     return m
 
@@ -123,7 +129,8 @@ for name, loader in [("CENIPA", load_cenipa), ("Beijing PM2.5", load_beijing), (
         print(f"  {feat}: ok")
 
 res = pd.DataFrame(rows)
-res.to_csv("resultados.csv", index=False)
+SAIDA.mkdir(exist_ok=True)
+res.to_csv(SAIDA / "resultados.csv", index=False)
 
 # Placar: vencedor por variável = menor taxa de cruzamento OOT, depois maior IV OOT.
 ok = res.dropna(subset=["IV OOT"]).copy()
@@ -144,7 +151,7 @@ placar = ok.groupby("método").agg(
 placar["vitorias"] = winners["método"].value_counts().reindex(placar.index).fillna(0).astype(int)
 placar["falhas"] = n_vars - placar.variaveis
 placar = placar.sort_values(["vitorias", "zero_cruz_OOT"], ascending=False)
-placar.to_csv("placar.csv")
+placar.to_csv(SAIDA / "placar.csv")
 pd.set_option("display.width", 250)
 print("\n", placar.round(3).to_string())
 print("\nVencedor por variável:\n", winners[["base", "variável", "método", "IV OOT", "cruz. OOT", "pares OOT"]].to_string(index=False))

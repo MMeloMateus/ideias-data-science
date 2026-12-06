@@ -2,7 +2,7 @@
 
 ## O problema
 
-O `OptimalBinning` encontra os cortes que melhor separam o alvo **na base agregada**. Só que, em crédito, a base é uma pilha de safras com mix e nível de risco diferentes. Um binning ótimo no agregado pode ter bins que **cruzam** em algumas safras: o bin "mais arriscado" vira o "menos arriscado" num mês e volta no outro. Para uma variável de score, isso é ruim: a ordenação não é confiável.
+O `OptimalBinning` encontra os cortes que melhor separam o alvo **na base agregada**. Só que, quando os dados se acumulam ao longo do tempo, a base vira uma pilha de safras com mix e nível de risco diferentes. Um binning ótimo no agregado pode ter bins que **cruzam** em algumas safras: o bin "mais arriscado" vira o "menos arriscado" num período e volta no outro. Aí a ordenação dos bins não é confiável.
 
 **Cruzamento** aqui = em uma safra, dois bins vizinhos invertem a ordem de taxa de evento em relação à tendência agregada (ou ficam a menos de `min_gap` de distância).
 
@@ -39,7 +39,7 @@ Para quando nenhum movimento melhora o critério (células inválidas, cruzament
 - **Fonte:** [dados.gov.br, CENIPA – Ocorrências Aeronáuticas na Aviação Civil Brasileira](https://dados.gov.br/dados/conjuntos-dados/ocorrencias-aeronauticas-da-aviacao-civil-brasileira). O script baixa os CSVs sozinho.
 - **Alvo:** aeronave com dano SUBSTANCIAL ou DESTRUÍDA, contra NENHUM ou LEVE. São 14.461 aeronaves.
 - **Safras:** biênios do ano da ocorrência. 2007–2022 é treino (8 safras); 2023–2026 é fora do tempo (OOT, 2 safras).
-- **Drift de brinde:** a partir de 2023 o volume de incidentes notificados explode, e a taxa do alvo cai de 31,5% para 8,7%. É um choque de mix parecido com mudança de política de crédito.
+- **Drift de brinde:** a partir de 2023 o volume de incidentes notificados explode, e a taxa do alvo cai de 31,5% para 8,7%. É um bom teste de mudança de mix ao longo do tempo.
 
 | Variável | Método | Bins | IV treino | Cruzamentos treino | IV OOT | Cruzamentos OOT |
 |---|---|---|---|---|---|---|
@@ -67,7 +67,7 @@ Para quando nenhum movimento melhora o critério (células inválidas, cruzament
 
 1. **O OptBinning comum cruza mesmo com `monotonic_trend`,** porque ele só olha o agregado. Na idade da aeronave foram 11 de 40 pares invertidos.
 2. **O `SBOptimalBinning` zerou os cruzamentos em todas as variáveis, no treino e no OOT,** e ainda teve o maior IV entre os métodos estáveis. Deve ser o padrão.
-3. **O preço da estabilidade é menos bins e menos IV no treino,** cerca de 10–20% a menos. Em crédito, costuma valer a pena.
+3. **O preço da estabilidade é menos bins e menos IV no treino,** cerca de 10–20% a menos. Quando a ordenação precisa se manter no tempo, costuma valer a pena.
 4. **A busca local (4b) empatou com o SBOptimalBinning em assentos e foi a melhor em idade:** sem cruzamentos no treino nem no OOT, com o maior IV OOT. No peso, ficou atrás. O resultado depende do rascunho: partindo do OptBinning, ela consertou os cruzamentos do treino, mas na idade ainda cruzou uma vez no OOT. Rodar com vários rascunhos e ficar com o melhor é barato.
 5. **A força bruta perde um pouco de IV,** porque os pré-bins por quantil são grosseiros. Vale como:
    - **auditoria:** contar cruzamentos de *qualquer* binning, inclusive um feito na mão;
@@ -87,4 +87,4 @@ uv run --with numpy --with pandas --with optbinning python stable_binning.py   #
 - Missing e valores especiais não são tratados: o script remove essas linhas antes.
 - A força bruta é exponencial em `max_bins`. Para grades finas, trocar por programação dinâmica.
 - Contar cruzamento com tolerância estatística (IC da taxa por bin), não só pela diferença bruta.
-- Repetir com uma base de crédito real com safras, por exemplo Lending Club ou Freddie Mac.
+- Repetir com outras bases públicas com safras.

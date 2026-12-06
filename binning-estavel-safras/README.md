@@ -63,6 +63,25 @@ Para quando nenhum movimento melhora o critério (células inválidas, cruzament
 
 "Cruzamentos" mostra quantos pares de bins vizinhos inverteram, sobre o total de pares (safras × pares de bins). A tabela completa, com os cortes, está em [`resultados_cenipa.csv`](resultados_cenipa.csv).
 
+## Vencedor
+
+**🏆 `SBOptimalBinning` (ideia 3).**
+
+| Critério | SBOptimalBinning (3) | Busca local, rascunho quintis (4b) | Força bruta (4) | OptBinning padrão |
+|---|---|---|---|---|
+| Zero cruzamento no treino (3 variáveis) | ✅ 3/3 | ✅ 3/3 | ✅ 3/3 | ❌ 0/3 |
+| Zero cruzamento no OOT (3 variáveis) | ✅ 3/3 | ✅ 3/3 | ⚠️ 2/3 | ❌ 0/3 |
+| Maior IV treino entre os estáveis | 2 de 3 (peso, assentos*) | 2 de 3 (idade, assentos*) | 0 de 3 | (não é estável) |
+| Código próprio necessário | nenhum | ~50 linhas | ~25 linhas | nenhum |
+
+\* empate em assentos (IV 1.454).
+
+- **Por que o SBOptimalBinning venceu:** zerou os cruzamentos em tudo, liderou no IV e já vem pronto na biblioteca, sem código para manter. Na variável de peso, onde os dois discordam, ficou bem à frente (IV 1.359 contra 1.258).
+- **Vice: busca local (4b), partindo de quintis.** Empatou nos cruzamentos e foi a melhor na idade. É a opção quando você precisa de uma regra que o OptBinning não oferece, ou quer refinar um binning feito na mão.
+- **Força bruta (4):** fica como ferramenta de auditoria, para contar cruzamentos de qualquer binning, e não como método principal.
+
+**Recomendação prática:** rodar o SBOptimalBinning e conferir os cortes com `violations()` em safras OOT. Se sobrar cruzamento ou faltar uma regra específica, refinar com a busca local usando os cortes dele como rascunho.
+
 ## Conclusões
 
 1. **O OptBinning comum cruza mesmo com `monotonic_trend`,** porque ele só olha o agregado. Na idade da aeronave foram 11 de 40 pares invertidos.
